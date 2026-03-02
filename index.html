@@ -3,11 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Todo List - Ant Design + SQLite</title>
+    <title>Todo List - Ant Design</title>
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/sql-wasm.js"></script>
     <link rel="stylesheet" href="https://unpkg.com/antd@5/dist/reset.css">
     <script src="https://unpkg.com/antd@5/dist/antd.min.js"></script>
     <style>
@@ -51,176 +50,76 @@
             padding-bottom: 16px;
             border-bottom: 1px solid #f0f0f0;
         }
-        .db-status {
-            position: fixed;
-            top: 10px;
-            right: 10px;
-            padding: 8px 16px;
-            border-radius: 20px;
-            font-size: 12px;
-            color: #fff;
+        .empty-state {
+            text-align: center;
+            padding: 48px 24px;
+            color: #999;
         }
-        .db-status.ready { background: #52c41a; }
-        .db-status.loading { background: #faad14; }
+        .empty-icon { font-size: 64px; margin-bottom: 16px; }
+        .priority-tag { margin-right: 8px; }
     </style>
 </head>
 <body>
-    <div id="db-status" class="db-status loading">SQLite 加载中...</div>
     <div id="root"></div>
-    
+    <script src="https://unpkg.com/@ant-design/icons@5/dist/index.umd.js"></script>
     <script type="text/babel">
-        const { useState, useEffect, useCallback } = React;
+        const { useState, useEffect } = React;
         const { Button, Input, Checkbox, Tag, Space, Popconfirm, Radio, Typography, message } = antd;
         const { PlusOutlined, DeleteOutlined, EditOutlined, SaveOutlined, CloseOutlined } = icons;
 
-        // SQLite 数据库管理
-        class TodoDatabase {
-            constructor() {
-                this.db = null;
-                this.initialized = false;
-            }
-
-            async init() {
-                try {
-                    const SQL = await initSqlJs({
-                        locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${file}`
-                    });
-                    this.db = new SQL.Database();
-                    
-                    // 创建表
-                    this.db.run(`
-                        CREATE TABLE IF NOT EXISTS todos (
-                            id INTEGER PRIMARY KEY AUTOINCREMENT,
-                            text TEXT NOT NULL,
-                            completed INTEGER DEFAULT 0,
-                            priority TEXT DEFAULT 'medium',
-                            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-                            completed_at TEXT
-                        )
-                    `);
-                    
-                    this.initialized = true;
-                    return true;
-                } catch (error) {
-                    console.error('数据库初始化失败:', error);
-                    return false;
-                }
-            }
-
-            addTodo(text, priority = 'medium') {
-                const stmt = this.db.prepare(
-                    "INSERT INTO todos (text, priority, completed) VALUES (?, ?, 0)"
-                );
-                stmt.run([text, priority]);
-                stmt.free();
-                return this.getLastId();
-            }
-
-            getLastId() {
-                const result = this.db.exec("SELECT last_insert_rowid() as id");
-                return result[0]?.values[0][0];
-            }
-
-            getAllTodos() {
-                const result = this.db.exec(`
-                    SELECT id, text, completed, priority, created_at, completed_at 
-                    FROM todos 
-                    ORDER BY id DESC
-                `);
-                
-                if (!result.length) return [];
-                
-                const columns = result[0].columns;
-                return result[0].values.map(row => ({
-                    id: row[0],
-                    text: row[1],
-                    completed: row[2] === 1,
-                    priority: row[3],
-                    createdAt: row[4],
-                    completedAt: row[5]
-                }));
-            }
-
-            toggleTodo(id, completed) {
-                const completedAt = completed ? new Date().toISOString() : null;
-                this.db.run(
-                    "UPDATE todos SET completed = ?, completed_at = ? WHERE id = ?",
-                    [completed ? 1 : 0, completedAt, id]
-                );
-            }
-
-            updateTodo(id, text) {
-                this.db.run("UPDATE todos SET text = ? WHERE id = ?", [text, id]);
-            }
-
-            deleteTodo(id) {
-                this.db.run("DELETE FROM todos WHERE id = ?", [id]);
-            }
-
-            clearCompleted() {
-                this.db.run("DELETE FROM todos WHERE completed = 1");
-            }
-
-            clearAll() {
-                this.db.run("DELETE FROM todos");
-            }
-        }
-
-        const db = new TodoDatabase();
+        // 使用 localStorage 存储
+        const STORAGE_KEY = 'antd-todo-list';
 
         function App() {
-            const [todos, setTodos] = useState([]);
+            const [todos, setTodos] = useState(() => {
+                const saved = localStorage.getItem(STORAGE_KEY);
+                return saved ? JSON.parse(saved) : [];
+            });
+            
             const [inputValue, setInputValue] = useState('');
             const [priority, setPriority] = useState('medium');
             const [filter, setFilter] = useState('all');
             const [editingId, setEditingId] = useState(null);
             const [editValue, setEditValue] = useState('');
-            const [dbReady, setDbReady] = useState(false);
 
-            // 初始化数据库
+            // 保存到 localStorage
             useEffect(() => {
-                const init = async () => {
-                    const success = await db.init();
-                    if (success) {
-                        setDbReady(true);
-                        loadTodos();
-                        document.getElementById('db-status').className = 'db-status ready';
-                        document.getElementById('db-status').textContent = 'SQLite 就绪';
-                    } else {
-                        message.error('数据库初始化失败');
-                    }
-                };
-                init();
-            }, []);
-
-            const loadTodos = useCallback(() => {
-                if (db.initialized) {
-                    const allTodos = db.getAllTodos();
-                    setTodos(allTodos);
-                }
-            }, []);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
+            }, [todos]);
 
             const addTodo = () => {
                 if (!inputValue.trim()) {
                     message.warning('请输入任务内容');
                     return;
                 }
-                const id = db.addTodo(inputValue.trim(), priority);
-                if (id) {
-                    loadTodos();
-                    setInputValue('');
-                    message.success('任务添加成功');
-                }
+                const newTodo = {
+                    id: Date.now(),
+                    text: inputValue.trim(),
+                    completed: false,
+                    priority: priority,
+                    createdAt: new Date().toLocaleString('zh-CN'),
+                    completedAt: null
+                };
+                setTodos([newTodo, ...todos]);
+                setInputValue('');
+                message.success('任务添加成功');
             };
 
-            const toggleTodo = (id, completed) => {
-                db.toggleTodo(id, !completed);
-                loadTodos();
+            const toggleTodo = (id) => {
+                setTodos(todos.map(todo => {
+                    if (todo.id === id) {
+                        return {
+                            ...todo,
+                            completed: !todo.completed,
+                            completedAt: !todo.completed ? new Date().toLocaleString('zh-CN') : null
+                        };
+                    }
+                    return todo;
+                }));
             };
 
             const deleteTodo = (id) => {
-                db.deleteTodo(id);
-                loadTodos();
+                setTodos(todos.filter(todo => todo.id !== id));
                 message.success('任务已删除');
             };
 
@@ -229,22 +128,21 @@
                     message.warning('任务内容不能为空');
                     return;
                 }
-                db.updateTodo(editingId, editValue.trim());
+                setTodos(todos.map(todo => 
+                    todo.id === editingId ? { ...todo, text: editValue.trim() } : todo
+                ));
                 setEditingId(null);
                 setEditValue('');
-                loadTodos();
                 message.success('修改成功');
             };
 
             const clearCompleted = () => {
-                db.clearCompleted();
-                loadTodos();
+                setTodos(todos.filter(todo => !todo.completed));
                 message.success('已清空已完成任务');
             };
 
             const clearAll = () => {
-                db.clearAll();
-                loadTodos();
+                setTodos([]);
                 message.success('已清空所有任务');
             };
 
@@ -260,26 +158,13 @@
                 active: todos.filter(t => !t.completed).length
             };
 
-            if (!dbReady) {
-                return (
-                    <div className="todo-container">
-                        <div className="todo-header">
-                            <Typography.Title level={2} style={{color: '#fff', margin: 0}}>
-                                📝 任务清单
-                            </Typography.Title>
-                            <p>正在初始化 SQLite 数据库...</p>
-                        </div>
-                    </div>
-                );
-            }
-
             return (
                 <div className="todo-container">
                     <div className="todo-header">
-                        <Typography.Title level={2} style={{color: '#fff', margin: 0}}>
+                        <Typography.Title level={2} style={{ color: '#fff', margin: 0 }}>
                             📝 任务清单
                         </Typography.Title>
-                        <div style={{display: 'flex', justifyContent: 'center', gap: '32px', marginTop: '16px', fontSize: '14px'}}>
+                        <div style={{ display: 'flex', justifyContent: 'center', gap: '32px', marginTop: '16px', fontSize: '14px' }}>
                             <span>📊 总任务: <strong>{stats.total}</strong></span>
                             <span>⏳ 进行中: <strong>{stats.active}</strong></span>
                             <span>✅ 已完成: <strong>{stats.completed}</strong></span>
@@ -294,13 +179,13 @@
                                 onChange={(e) => setInputValue(e.target.value)}
                                 onKeyPress={(e) => e.key === 'Enter' && addTodo()}
                                 size="large"
-                                style={{flex: 1}}
+                                style={{ flex: 1 }}
                                 prefix={<PlusOutlined />}
                             />
                             <select 
                                 value={priority} 
                                 onChange={(e) => setPriority(e.target.value)}
-                                style={{padding: '8px 12px', borderRadius: '6px', border: '1px solid #d9d9d9'}}
+                                style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #d9d9d9' }}
                             >
                                 <option value="high">🔴 高</option>
                                 <option value="medium">🟡 中</option>
@@ -320,8 +205,8 @@
                         </div>
 
                         {filteredTodos.length === 0 ? (
-                            <div style={{textAlign: 'center', padding: '48px', color: '#999'}}>
-                                <div style={{fontSize: '64px', marginBottom: '16px'}}>📋</div>
+                            <div className="empty-state">
+                                <div className="empty-icon">📋</div>
                                 <p>{filter === 'all' ? '暂无任务，添加一个吧！' : 
                                      filter === 'active' ? '没有进行中的任务' : 
                                      '没有已完成的任务'}</p>
@@ -331,12 +216,12 @@
                                 <div key={todo.id} className={`todo-item ${todo.completed ? 'completed' : ''}`}>
                                     <Checkbox
                                         checked={todo.completed}
-                                        onChange={() => toggleTodo(todo.id, todo.completed)}
+                                        onChange={() => toggleTodo(todo.id)}
                                     />
                                     <Tag color={
                                         todo.priority === 'high' ? 'red' : 
                                         todo.priority === 'medium' ? 'orange' : 'green'
-                                    } style={{margin: '0 12px'}}>
+                                    } style={{ margin: '0 12px' }}>
                                         {todo.priority === 'high' ? '高' : 
                                          todo.priority === 'medium' ? '中' : '低'}
                                     </Tag>
@@ -348,15 +233,14 @@
                                             onKeyPress={(e) => e.key === 'Enter' && saveEdit()}
                                             onBlur={saveEdit}
                                             autoFocus
-                                            style={{flex: 1}}
+                                            style={{ flex: 1 }}
                                         />
                                     ) : (
-                                        <span style={{flex: 1, fontSize: '15px'}}>{todo.text}</span>
+                                        <span style={{ flex: 1, fontSize: '15px' }}>{todo.text}</span>
                                     )}
                                     
-                                    <span style={{fontSize: '12px', color: '#999', marginRight: '12px'}}>
-                                        {todo.completed ? '✅ ' + todo.completedAt?.slice(0, 16).replace('T', ' ') : 
-                                         '⏰ ' + todo.createdAt?.slice(0, 16).replace('T', ' ')}
+                                    <span style={{ fontSize: '12px', color: '#999', marginRight: '12px' }}>
+                                        {todo.completed ? '✅ ' + todo.completedAt : '⏰ ' + todo.createdAt}
                                     </span>
                                     
                                     <Space>
@@ -380,7 +264,7 @@
                         )}
 
                         {todos.length > 0 && (
-                            <div style={{marginTop: '24px', textAlign: 'center'}}>
+                            <div style={{ marginTop: '24px', textAlign: 'center' }}>
                                 <Space>
                                     <Button onClick={clearCompleted}>清空已完成</Button>
                                     <Button danger onClick={clearAll}>清空全部</Button>
@@ -394,6 +278,5 @@
 
         ReactDOM.createRoot(document.getElementById('root')).render(<App />);
     </script>
-    <script src="https://unpkg.com/@ant-design/icons@5/dist/index.umd.js"></script>
 </body>
 </html>
